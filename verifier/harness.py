@@ -14,6 +14,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TASK_DIR = REPO_ROOT / "task"
+# Files a submission workspace may contain: the submission plus the visible task files.
+SUBMISSION_FILE = "pipeline.py"
+VISIBLE_TASK_FILES = ["instruction.md", "sample_data.csv", "expected_output.csv"]
 WORKSPACE_ENV = "MINIVERI_WORKSPACE"
 TIMEOUT_SECONDS = 10
 HEADER = ["name", "date", "amount"]
