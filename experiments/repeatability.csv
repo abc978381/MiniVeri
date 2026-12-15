@@ -1,0 +1,7 @@
+solution,verifier,run,score,accepted,failed_tests
+reference,v1,1,1.0,True,
+reference,v1,2,1.0,True,
+reference,v1,3,1.0,True,
+reference,v2,1,1.0,True,
+reference,v2,2,1.0,True,
+reference,v2,3,1.0,True,
