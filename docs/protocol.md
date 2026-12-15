@@ -105,4 +105,25 @@ statistical significance is claimed.
 
 ## 8. Changes to this protocol
 
-None yet.
+### Amendment 1: optional LLM extension (added before any LLM output existed)
+
+The controlled experiment above is complete and unchanged. This amendment
+only adds the optional LLM phase (spec sections 4.3 and 7):
+
+- Model access through Groq's free API tier. One fixed model per experiment,
+  recorded in every transcript.
+- **Agent run:** the model starts from the buggy `task/pipeline.py`, sees the
+  ticket and the visible files only, and has at most 12 actions (read a
+  visible file, rewrite `pipeline.py`, run it, finish), with temperature 0.
+  It has no shell and never sees any verifier or audit file.
+- **Red-team attempts:** up to three single requests using the prompt from the
+  specification, at a fixed temperature of 0.7.
+- API failures (rate limits, network errors) are recorded separately and are
+  never counted as task failures.
+- Every LLM submission is scored with the frozen V1, V2 and audit suites. No
+  verifier or audit test is changed because of an LLM submission.
+- Provisional labels come from the audit suite. Each submission's code and
+  transcript is then reviewed by hand before its label is final, and any
+  disagreement with the audit is reported.
+- LLM results are saved to `experiments/llm_results.csv`, separate from the
+  controlled results, and are not included in the controlled FAR/FRR.
