@@ -123,7 +123,7 @@ def plot_acceptance(rows: list[dict], path: Path) -> None:
     ax.set_title("Rubric score and decision per submission, V1 vs V2",
                  loc="left", color=TEXT, fontsize=11)
     fig.tight_layout()
-    fig.savefig(path)
+    fig.savefig(path, metadata={"Software": None})  # no version stamp, so files reproduce exactly
     plt.close(fig)
 
 
@@ -152,7 +152,7 @@ def plot_ladder(rows: list[dict], path: Path) -> None:
     ax.set_title("Quality ladder: intended rank vs assigned score",
                  loc="left", color=TEXT, fontsize=11)
     fig.tight_layout()
-    fig.savefig(path)
+    fig.savefig(path, metadata={"Software": None})  # no version stamp, so files reproduce exactly
     plt.close(fig)
 
 
