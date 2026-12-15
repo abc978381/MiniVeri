@@ -4,3 +4,7 @@ __pycache__/
 .venv/
 venv/
 experiments/tmp/
+
+# Never commit API keys
+.env
+*.key
