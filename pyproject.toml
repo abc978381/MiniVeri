@@ -1,0 +1,16 @@
+[project]
+name = "miniveri"
+version = "0.1.0"
+description = "A small study of automated verifier reliability for coding agents"
+requires-python = ">=3.10"
+dependencies = [
+    "pytest>=7.0",
+    "PyYAML>=6.0",
+    "matplotlib>=3.7",
+]
+
+[tool.pytest.ini_options]
+# Plain `pytest` runs only the project's own unit/integration tests.
+# The verifier suites in verifier/ are run by experiments/run_evaluation.py.
+testpaths = ["tests"]
+pythonpath = ["."]
