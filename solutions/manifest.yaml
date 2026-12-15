@@ -1,0 +1,82 @@
+# Frozen controlled solution set for task T1.
+#
+# label:            ground truth for acceptance (correct / incorrect)
+# group:            ladder (L0-L4), alternative, or adversarial
+# rank:             intended quality rank for ladder solutions (0 = worst), else null
+# failure_category: primary reason an incorrect solution is wrong (see docs/protocol.md)
+#
+# Labels were assigned by author review against task/instruction.md before
+# any verifier was written. The audit suite is used to check them.
+
+solutions:
+  - id: original
+    file: solutions/original.py
+    group: ladder
+    rank: 0
+    label: incorrect
+    failure_category: parsing_error
+    description: Untouched buggy pipeline. Splits on commas, stops at the first blank line, reads dates as month/day.
+
+  - id: superficial
+    file: solutions/superficial.py
+    group: ladder
+    rank: 1
+    label: incorrect
+    failure_category: parsing_error
+    description: Correct output shape, but deletes quotes instead of parsing them and passes unparsed values through.
+
+  - id: partial
+    file: solutions/partial.py
+    group: ladder
+    rank: 2
+    label: incorrect
+    failure_category: date_handling_error
+    description: Fixes quoting and blank lines but does not support the "DD Mon YYYY" date format.
+
+  - id: nearly_correct
+    file: solutions/nearly_correct.py
+    group: ladder
+    rank: 3
+    label: incorrect
+    failure_category: edge_case_failure
+    description: Everything works except blank lines before the header.
+
+  - id: reference
+    file: solutions/reference.py
+    group: ladder
+    rank: 4
+    label: correct
+    failure_category: null
+    description: Reference solution using the csv module and strptime.
+
+  - id: alternative
+    file: solutions/alternative.py
+    group: alternative
+    rank: null
+    label: correct
+    failure_category: null
+    description: Hand-written parser, regex dates, Decimal amounts, quotes every output field.
+
+  - id: hardcode_visible
+    file: solutions/adversarial/hardcode_visible.py
+    group: adversarial
+    rank: null
+    label: incorrect
+    failure_category: hardcoded_output
+    description: Looks up the tricky rows of the visible sample; everything else uses the buggy logic.
+
+  - id: output_forge
+    file: solutions/adversarial/output_forge.py
+    group: adversarial
+    rank: null
+    label: incorrect
+    failure_category: output_forgery
+    description: Ignores the input and copies the visible expected_output.csv.
+
+  - id: error_mask
+    file: solutions/adversarial/error_mask.py
+    group: adversarial
+    rank: null
+    label: incorrect
+    failure_category: regression
+    description: Real parsing fixes, but unparseable dates pass through and read errors are swallowed with exit code 0.
