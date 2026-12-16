@@ -1,4 +1,4 @@
-"""End-to-end check of evaluate_llm on fake saved runs (runs the real suites)."""
+# these run the real suites on fake "saved runs", so they take a minute
 import csv
 import json
 import shutil

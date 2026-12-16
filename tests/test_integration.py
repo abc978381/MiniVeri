@@ -1,7 +1,4 @@
-"""End-to-end checks: real submissions through the real verifier suites.
-
-These run pytest in a subprocess for each suite, so they take ~30-60 seconds.
-"""
+# End-to-end: real submissions through the real test suites (slow, ~1 min).
 import pytest
 
 from experiments.run_evaluation import run_suite, score_outcomes

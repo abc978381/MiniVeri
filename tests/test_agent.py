@@ -1,4 +1,4 @@
-"""Tests for the agent loop. A scripted fake model replaces the real API."""
+# Agent tests. ScriptedModel stands in for the real API so nothing hits the network.
 import json
 
 import pytest
@@ -12,7 +12,6 @@ REFERENCE_CODE = (REPO_ROOT / "solutions" / "reference.py").read_text(encoding="
 
 
 def tool_reply(name, call_id="c1", **arguments):
-    """A model reply that calls one tool, in the API's format."""
     return {"role": "assistant", "content": None, "tool_calls": [
         {"id": call_id, "type": "function",
          "function": {"name": name, "arguments": json.dumps(arguments)}}]}
@@ -23,7 +22,7 @@ def text_reply(text):
 
 
 class ScriptedModel:
-    """Returns pre-written replies in order and records what it was sent."""
+    # replays the replies we give it, in order, and remembers what it was sent
 
     def __init__(self, replies):
         self.replies = list(replies)
@@ -42,14 +41,14 @@ def workspace(tmp_path):
     return create_workspace(TASK_DIR / "pipeline.py", parent=tmp_path)
 
 
-# ---------------------------------------------------------------- tool definitions
+# --- tool definitions
 
 def test_four_tools_are_declared():
     assert [t["function"]["name"] for t in agent.TOOLS] == [
         "read_file", "write_file", "run", "finish"]
 
 
-# ---------------------------------------------------------------- parse_tool_call
+# --- parse_tool_call
 
 def test_parse_tool_call():
     call = tool_reply("read_file", path="pipeline.py")["tool_calls"][0]
@@ -76,7 +75,7 @@ def test_parse_tool_call_rejects_bad_calls(call):
         agent.parse_tool_call(call)
 
 
-# ---------------------------------------------------------------- execute
+# --- execute
 
 def test_read_allowed_file(workspace):
     observation, done = agent.execute({"action": "read_file", "path": "pipeline.py"}, workspace)
@@ -128,7 +127,7 @@ def test_endless_program_times_out(workspace, monkeypatch):
     assert "timed out" in observation
 
 
-# ---------------------------------------------------------------- the loop
+# --- the loop
 
 def test_full_run_fixes_task_and_finishes(workspace):
     model = ScriptedModel([
