@@ -42,7 +42,7 @@ Discussion and case studies: [docs/findings.md](docs/findings.md).
 Requires Python 3.10+.
 
 ```bash
-git clone <this repository> MiniVeri
+git clone https://github.com/abc978381/MiniVeri.git
 cd MiniVeri
 python -m venv .venv
 # Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
