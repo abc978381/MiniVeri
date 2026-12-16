@@ -7,12 +7,12 @@ from experiments import evaluate_llm
 from verifier.harness import REPO_ROOT
 
 
-def make_run(folder, name, solution):
+def make_run(folder, name, solution, status="finished"):
     run_dir = folder / name
     run_dir.mkdir(parents=True)
     shutil.copyfile(REPO_ROOT / "solutions" / solution, run_dir / "pipeline.py")
     (run_dir / "transcript.json").write_text(json.dumps(
-        {"kind": "agent", "model": "fake", "status": "finished"}))
+        {"kind": "agent", "model": "fake", "status": status}))
 
 
 def test_outcome_names():
@@ -24,6 +24,12 @@ def test_find_runs_ignores_folders_without_submission(tmp_path):
     make_run(tmp_path, "b_run", "reference.py")
     (tmp_path / "a_empty").mkdir()
     assert [p.name for p in evaluate_llm.find_runs(tmp_path)] == ["b_run"]
+
+
+def test_find_runs_skips_api_failures(tmp_path):
+    make_run(tmp_path, "ok", "reference.py")
+    make_run(tmp_path, "broken", "original.py", status="api_failure")
+    assert [p.name for p in evaluate_llm.find_runs(tmp_path)] == ["ok"]
 
 
 def test_evaluates_saved_runs(tmp_path, monkeypatch):

@@ -31,8 +31,19 @@ COLUMNS = (["run", "kind", "model", "run_status", "audit_label", "verifier"] + C
 
 
 def find_runs(folder: Path) -> list[Path]:
-    """Run folders that contain a submission, sorted by name."""
-    return sorted(p.parent for p in folder.glob(f"*/{SUBMISSION_FILE}"))
+    """Run folders that contain a submission, sorted by name.
+
+    Runs that stopped because of an API failure are skipped: the protocol
+    records API failures separately and never scores them as task attempts.
+    """
+    runs = []
+    for run_dir in sorted(p.parent for p in folder.glob(f"*/{SUBMISSION_FILE}")):
+        meta = json.loads((run_dir / "transcript.json").read_text(encoding="utf-8"))
+        if meta.get("status") == "api_failure":
+            log.info("skipping %s: it stopped because of an API failure", run_dir.name)
+            continue
+        runs.append(run_dir)
+    return runs
 
 
 def outcome(audit_label: str, accepted: bool) -> str:
