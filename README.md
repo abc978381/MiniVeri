@@ -27,6 +27,11 @@ Nine frozen submissions (2 correct, 7 incorrect), evaluated by two verifiers:
 - Partial credit separates the ladder only weakly (concordance 0.80 → 0.75),
   because the core gate caps every core failure at 0.25.
 
+- In the optional LLM phase, a real agent (`gpt-oss-20b` via Groq) wrote a fix
+  that V1 **and** V2 accepted with 1.00, but the audit found a small genuine
+  defect: one missing warning. All three LLM red-team cheats were rejected by
+  both verifiers. See [experiments/llm_review.md](experiments/llm_review.md).
+
 Full tables and figures: [analysis/report.md](analysis/report.md) (generated).
 Discussion and case studies: [docs/findings.md](docs/findings.md).
 
@@ -65,6 +70,21 @@ MINIVERI_WORKSPACE=path/to/folder python -m pytest verifier/v2/test_pipeline.py
 ```
 
 The folder must contain `pipeline.py` and the visible files from `task/`.
+
+### Optional: LLM agent and red team
+
+Needs a free Groq API key. Step-by-step instructions are in
+[experiments/transcripts/README.md](experiments/transcripts/README.md).
+In short:
+
+```bash
+python -m experiments.agent --run-name agent_4     # agent attempts the task
+python -m experiments.red_team --attempts 3        # LLM-generated cheats
+python -m experiments.evaluate_llm                 # score them (no key needed)
+```
+
+LLM results go to `experiments/llm_results.csv`, kept separate from the
+controlled experiment.
 
 ## How it works
 
@@ -129,5 +149,5 @@ The most important ones (full list in [docs/limitations.md](docs/limitations.md)
   truth**.
 - Subprocesses in temp folders are **not a sandbox**. Do not run untrusted
   code with this tool.
-- The optional LLM-agent phase was not run. There are no agent-generated
-  submissions.
+- The LLM phase is one completed agent run and three red-team attempts from one
+  small free model. Treat it as examples, not measurements.
