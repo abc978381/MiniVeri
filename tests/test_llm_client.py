@@ -1,7 +1,7 @@
 """Tests for the Groq client. No network: the HTTP call is replaced by a fake."""
 import pytest
 
-from experiments.llm_client import ApiError, GroqClient, HttpResponse
+from experiments.llm_client import ApiError, GroqClient, HttpResponse, redact
 
 OK = HttpResponse(200, {"choices": [{"message": {"content": "hello"}}],
                         "usage": {"total_tokens": 7}})
@@ -70,7 +70,8 @@ def test_rate_limit_is_retried_using_retry_after():
     client, waits = make_client(FakeSend(limited, OK))
     assert client.chat([]) == "hello"
     assert waits == [3]
-    assert client.errors == [{"status": 429, "message": "slow down", "attempt": 1}]
+    assert client.errors == [{"status": 429, "code": None, "message": "slow down",
+                              "attempt": 1}]
 
 
 def test_server_error_uses_exponential_backoff():
@@ -100,3 +101,25 @@ def test_list_models_sorts_ids():
     client, _ = make_client(send)
     assert client.list_models() == ["a", "b"]
     assert send.requests[0][0] == "GET"
+
+
+def test_bad_tool_call_error_is_recognised():
+    response = HttpResponse(400, {"error": {"message": "Failed to parse tool call arguments",
+                                            "code": "tool_use_failed"}})
+    client, _ = make_client(FakeSend(response))
+    with pytest.raises(ApiError) as caught:
+        client.chat([])
+    assert caught.value.status == 400 and caught.value.is_bad_tool_call
+
+
+def test_other_errors_are_not_bad_tool_calls():
+    assert not ApiError("HTTP 429: slow down", 429).is_bad_tool_call
+    assert not ApiError("HTTP 400: bad model", 400, "model_not_found").is_bad_tool_call
+
+
+def test_account_ids_are_redacted_from_saved_errors():
+    message = "Rate limit reached in organization `org_01abcXYZ` on tokens per minute"
+    assert redact(message) == "Rate limit reached in organization `org_[redacted]` on tokens per minute"
+    client, _ = make_client(FakeSend(HttpResponse(429, {"error": {"message": message}}), OK))
+    client.chat([])
+    assert "org_01abcXYZ" not in str(client.errors)

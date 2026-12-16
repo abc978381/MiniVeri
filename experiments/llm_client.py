@@ -11,6 +11,7 @@ reported separately from task failures.
 import json
 import logging
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -28,7 +29,28 @@ MAX_WAIT_SECONDS = 90
 
 
 class ApiError(Exception):
-    """The API could not be used (missing key, bad request, too many retries)."""
+    """The API could not be used (missing key, bad request, too many retries).
+
+    `status` is the HTTP status (0 if there was no response) and `code` is the
+    API's own error code, e.g. "tool_use_failed" when the model produced a tool
+    call that the server could not read.
+    """
+
+    def __init__(self, message: str, status: int = 0, code: str | None = None):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+
+    @property
+    def is_bad_tool_call(self) -> bool:
+        """True if the model, not the API, caused the error (invalid tool call)."""
+        return self.status == 400 and (
+            self.code == "tool_use_failed" or "tool call" in str(self).lower())
+
+
+def redact(text: str) -> str:
+    """Remove account identifiers (e.g. org_abc123) from API messages before saving them."""
+    return re.sub(r"\borg_[A-Za-z0-9]+", "org_[redacted]", text)
 
 
 @dataclass
@@ -81,11 +103,13 @@ class GroqClient:
             response = self.send(method, API_URL + path, self.api_key, body)
             if response.status == 200:
                 return response.payload
-            message = response.payload.get("error", {}).get("message", "unknown error")
-            self.errors.append({"status": response.status, "message": message,
+            error = response.payload.get("error", {})
+            message = redact(str(error.get("message", "unknown error")))
+            code = error.get("code")
+            self.errors.append({"status": response.status, "code": code, "message": message,
                                 "attempt": attempt + 1})
             if response.status not in RETRY_STATUSES or attempt == self.max_retries:
-                raise ApiError(f"HTTP {response.status}: {message}")
+                raise ApiError(f"HTTP {response.status}: {message}", response.status, code)
             wait = response.retry_after or min(2 ** (attempt + 1), MAX_WAIT_SECONDS)
             wait = min(wait, MAX_WAIT_SECONDS)
             log.warning("API returned %s, waiting %.0f s before retrying", response.status, wait)
