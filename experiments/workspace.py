@@ -1,12 +1,9 @@
-"""Create an isolated temporary workspace for one evaluation.
+"""Makes a fresh temp folder for each evaluation.
 
-A workspace contains exactly:
-- the submission, renamed to pipeline.py, and
-- the visible task files (instruction, sample input, expected output).
+The folder gets the submission (as pipeline.py) and the visible task files,
+nothing else. Hidden test data stays in verifier/.
 
-Hidden test data stays inside verifier/ and is never copied here. This is a
-learning prototype: a separate folder and a subprocess are NOT a security
-sandbox (see docs/limitations.md).
+Note this is not a real sandbox - see docs/limitations.md.
 """
 import shutil
 import tempfile
@@ -15,8 +12,7 @@ from pathlib import Path
 from verifier.harness import SUBMISSION_FILE, TASK_DIR, VISIBLE_TASK_FILES
 
 
-def create_workspace(solution_file: Path, parent: Path | None = None) -> Path:
-    """Copy one submission and the visible task files into a new temp folder."""
+def create_workspace(solution_file, parent=None) -> Path:
     solution_file = Path(solution_file)
     if not solution_file.is_file():
         raise FileNotFoundError(f"submission not found: {solution_file}")
@@ -30,5 +26,5 @@ def create_workspace(solution_file: Path, parent: Path | None = None) -> Path:
     return workspace
 
 
-def remove_workspace(workspace: Path) -> None:
+def remove_workspace(workspace):
     shutil.rmtree(workspace, ignore_errors=True)
