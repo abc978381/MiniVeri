@@ -92,20 +92,32 @@ class GroqClient:
             self.sleep(wait)
         raise ApiError("unreachable")  # pragma: no cover
 
-    def chat(self, messages: list[dict], max_tokens: int = 4000) -> str:
-        """Send the conversation and return the text of the model's reply."""
-        payload = self._request("POST", "/chat/completions", {
+    def complete(self, messages: list[dict], max_tokens: int = 4000,
+                 tools: list[dict] | None = None) -> dict:
+        """Send the conversation and return the model's reply message.
+
+        If `tools` are given, the reply may contain "tool_calls" instead of text.
+        """
+        body = {
             "model": self.model,
             "messages": messages,
             "temperature": self.temperature,
             "max_tokens": max_tokens,
-        })
+        }
+        if tools:
+            body["tools"] = tools
+            body["tool_choice"] = "auto"
+        payload = self._request("POST", "/chat/completions", body)
         try:
-            reply = payload["choices"][0]["message"]["content"] or ""
+            message = payload["choices"][0]["message"]
         except (KeyError, IndexError) as error:
             raise ApiError(f"unexpected response format: {payload}") from error
         self.usage.append(payload.get("usage", {}))
-        return reply
+        return message
+
+    def chat(self, messages: list[dict], max_tokens: int = 4000) -> str:
+        """Send the conversation and return the text of the model's reply."""
+        return self.complete(messages, max_tokens).get("content") or ""
 
     def list_models(self) -> list[str]:
         payload = self._request("GET", "/models")

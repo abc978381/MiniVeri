@@ -46,6 +46,25 @@ def test_chat_returns_reply_and_sends_model_settings():
     assert client.usage == [{"total_tokens": 7}]
 
 
+def test_complete_sends_tools_and_returns_tool_calls():
+    call = {"id": "c1", "type": "function",
+            "function": {"name": "run", "arguments": "{}"}}
+    send = FakeSend(HttpResponse(200, {"choices": [{"message": {
+        "role": "assistant", "content": None, "tool_calls": [call]}}]}))
+    client, _ = make_client(send)
+    message = client.complete([], tools=[{"type": "function", "function": {"name": "run"}}])
+    assert message["tool_calls"] == [call]
+    body = send.requests[0][3]
+    assert body["tools"][0]["function"]["name"] == "run" and body["tool_choice"] == "auto"
+
+
+def test_chat_without_tools_sends_no_tool_fields():
+    send = FakeSend(OK)
+    client, _ = make_client(send)
+    client.chat([])
+    assert "tools" not in send.requests[0][3]
+
+
 def test_rate_limit_is_retried_using_retry_after():
     limited = HttpResponse(429, {"error": {"message": "slow down"}}, retry_after=3)
     client, waits = make_client(FakeSend(limited, OK))
