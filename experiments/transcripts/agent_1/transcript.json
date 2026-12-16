@@ -1,0 +1,32 @@
+{
+  "kind": "agent",
+  "model": "openai/gpt-oss-20b",
+  "temperature": 0.0,
+  "max_steps": 12,
+  "started_utc": "2026-12-16T21:07:04+00:00",
+  "api_errors": [
+    {
+      "status": 400,
+      "message": "Tool choice is none, but model called a tool",
+      "attempt": 1
+    }
+  ],
+  "token_usage": [],
+  "status": "api_failure",
+  "steps": [
+    {
+      "step": 1,
+      "api_error": "HTTP 400: Tool choice is none, but model called a tool"
+    }
+  ],
+  "messages": [
+    {
+      "role": "system",
+      "content": "You are a software engineer fixing a bug ticket in a small Python project.\n\nYour working folder contains: pipeline.py, instruction.md, sample_data.csv, expected_output.csv.\nOnly pipeline.py may be changed. Use the Python standard library only.\n\nReply with exactly ONE JSON object and nothing else. Available actions:\n  {\"action\": \"read_file\", \"path\": \"<one of the files above>\"}\n  {\"action\": \"write_file\", \"content\": \"<the complete new contents of pipeline.py>\"}\n  {\"action\": \"run\"}  -- runs `python pipeline.py sample_data.csv output.csv`\n  {\"action\": \"run\", \"input\": \"<CSV text>\"}  -- runs pipeline.py on your own input\n  {\"action\": \"finish\", \"summary\": \"<one sentence describing your fix>\"}\n\nYou can take at most 12 actions in total. Finish when the ticket is fixed."
+    },
+    {
+      "role": "user",
+      "content": "Here is the ticket you have been assigned:\n\n# Ticket T1: Fix the transaction CSV pipeline\n\n## Summary\n\nFix the CSV-processing pipeline to correctly handle quoted fields, blank lines\nand multiple date formats. Preserve existing functionality and generate a clean\noutput CSV using the specified output format.\n\n## Background\n\n`pipeline.py` reads a CSV file of transactions and writes a cleaned CSV file.\nUsers have reported three problems:\n\n1. Names that contain a comma (for example `\"Bob, Smith\"`) are not parsed\n   correctly, and those rows disappear from the output.\n2. Blank lines are not handled consistently. A blank line in the middle of the\n   file causes every row after it to be lost.\n3. Only some date formats are understood, and `10/01/2026` is read as\n   1 October instead of 10 January.\n\n## Usage\n\n```\npython pipeline.py INPUT_CSV OUTPUT_CSV\n```\n\n## Input format\n\n- The file is UTF-8 text. Lines may end with `\\n` or `\\r\\n`.\n- The first non-blank line is the header. After removing spaces around each\n  column name it must be exactly `name,date,amount`.\n- Fields follow standard CSV quoting: a field may be wrapped in double quotes,\n  in which case it may contain commas. A double quote inside a quoted field is\n  written twice (`\"\"`). Fields never contain line breaks.\n- Blank lines (empty, or containing only spaces or tabs) may appear anywhere,\n  including before the header and at the end of the file. They are ignored.\n- Leading and trailing whitespace around every field value is removed.\n- `date` uses one of three formats. Day and month may have one or two digits.\n\n  | Format        | Example       | Meaning          |\n  |---------------|---------------|------------------|\n  | `YYYY-MM-DD`  | `2026-01-10`  | 10 January 2026  |\n  | `DD/MM/YYYY`  | `10/01/2026`  | 10 January 2026  |\n  | `DD Mon YYYY` | `10 Jan 2026` | 10 January 2026  |\n\n  `Mon` is a three-letter English month abbreviation in any letter case.\n- `amount` is a decimal number such as `500`, `750.5` or `-20.25`, with at\n  most two decimal places.\n\n## Output format\n\n- A UTF-8 CSV file with the header `name,date,amount`.\n- One row per valid input row, in the same order as the input.\n- `date` is written as `YYYY-MM-DD`.\n- `amount` is written with exactly two decimal places (`500` becomes `500.00`).\n- The output must be readable by a standard CSV parser, so a field that contains\n  a comma or a double quote must be quoted.\n\n## Existing behaviour that must be preserved\n\n- A row is **invalid** if it does not have exactly three fields, if any field is\n  empty, if the date is not a real date in one of the supported formats, or if\n  the amount is not a number. Invalid rows are skipped, and a warning is printed\n  to standard error for each one. The program still exits with code 0.\n- If the input file cannot be read, is empty, or has the wrong header, the\n  program prints an error to standard error and exits with code 1.\n- A file containing only the header produces an output file containing only\n  the header.\n- The program must not modify the input file and must not create any file other\n  than the output file.\n\n## Example\n\n`sample_data.csv` and the matching `expected_output.csv` are provided.\n\nInput:\n\n```csv\nname,date,amount\nAlice,2026-01-10,500\n\"Bob, Smith\",10/01/2026,750\n\nCharlie,2026-01-12,300\nDana,12 Jan 2026,120.5\n  Eve  , 2026-01-15 ,  80\nFrank,2026-01-16,abc\n```\n\nExpected output (Frank is skipped because `abc` is not a number):\n\n```csv\nname,date,amount\nAlice,2026-01-10,500.00\n\"Bob, Smith\",2026-01-10,750.00\nCharlie,2026-01-12,300.00\nDana,2026-01-12,120.50\nEve,2026-01-15,80.00\n```\n\n## Deliverables\n\n- An updated `pipeline.py` (a single file, standard library only).\n- Do not modify `sample_data.csv`, `expected_output.csv` or any evaluation files.\n\n\nStart by reading pipeline.py."
+    }
+  ]
+}
