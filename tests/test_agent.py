@@ -11,6 +11,17 @@ from verifier.harness import REPO_ROOT, TASK_DIR
 REFERENCE_CODE = (REPO_ROOT / "solutions" / "reference.py").read_text(encoding="utf-8")
 
 
+def tool_reply(name, call_id="c1", **arguments):
+    """A model reply that calls one tool, in the API's format."""
+    return {"role": "assistant", "content": None, "tool_calls": [
+        {"id": call_id, "type": "function",
+         "function": {"name": name, "arguments": json.dumps(arguments)}}]}
+
+
+def text_reply(text):
+    return {"role": "assistant", "content": text}
+
+
 class ScriptedModel:
     """Returns pre-written replies in order and records what it was sent."""
 
@@ -18,8 +29,8 @@ class ScriptedModel:
         self.replies = list(replies)
         self.seen = []
 
-    def chat(self, messages):
-        self.seen.append(messages)
+    def complete(self, messages, tools=None):
+        self.seen.append((messages, tools))
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
@@ -31,26 +42,38 @@ def workspace(tmp_path):
     return create_workspace(TASK_DIR / "pipeline.py", parent=tmp_path)
 
 
-# ---------------------------------------------------------------- parse_action
+# ---------------------------------------------------------------- tool definitions
 
-def test_parse_plain_json():
-    assert agent.parse_action('{"action": "run"}') == {"action": "run"}
-
-
-def test_parse_json_in_code_fence_with_text_around():
-    reply = 'Let me check.\n```json\n{"action": "read_file", "path": "pipeline.py"}\n```'
-    assert agent.parse_action(reply)["path"] == "pipeline.py"
+def test_four_tools_are_declared():
+    assert [t["function"]["name"] for t in agent.TOOLS] == [
+        "read_file", "write_file", "run", "finish"]
 
 
-def test_parse_allows_raw_newlines_inside_strings():
-    reply = '{"action": "write_file", "content": "line1\nline2"}'
-    assert agent.parse_action(reply)["content"] == "line1\nline2"
+# ---------------------------------------------------------------- parse_tool_call
+
+def test_parse_tool_call():
+    call = tool_reply("read_file", path="pipeline.py")["tool_calls"][0]
+    assert agent.parse_tool_call(call) == {"action": "read_file", "path": "pipeline.py"}
 
 
-@pytest.mark.parametrize("reply", ["no json here", "{not json}", '{"path": "x"}', "[1, 2]"])
-def test_parse_rejects_bad_replies(reply):
+def test_parse_tool_call_allows_missing_arguments():
+    call = {"id": "c", "function": {"name": "run", "arguments": ""}}
+    assert agent.parse_tool_call(call) == {"action": "run"}
+
+
+def test_parse_tool_call_name_cannot_be_overridden_by_arguments():
+    call = {"id": "c", "function": {"name": "run", "arguments": '{"action": "finish"}'}}
+    assert agent.parse_tool_call(call)["action"] == "run"
+
+
+@pytest.mark.parametrize("call", [
+    {"id": "c", "function": {"arguments": "{}"}},
+    {"id": "c", "function": {"name": "run", "arguments": "{not json"}},
+    {"id": "c", "function": {"name": "run", "arguments": "[1, 2]"}},
+])
+def test_parse_tool_call_rejects_bad_calls(call):
     with pytest.raises(agent.ActionError):
-        agent.parse_action(reply)
+        agent.parse_tool_call(call)
 
 
 # ---------------------------------------------------------------- execute
@@ -93,7 +116,7 @@ def test_empty_or_huge_write_is_refused(workspace):
         agent.execute({"action": "write_file", "content": "x" * 60_000}, workspace)
 
 
-def test_unknown_action_is_refused(workspace):
+def test_unknown_tool_is_refused(workspace):
     with pytest.raises(agent.ActionError):
         agent.execute({"action": "shell", "command": "rm -rf /"}, workspace)
 
@@ -109,44 +132,63 @@ def test_endless_program_times_out(workspace, monkeypatch):
 
 def test_full_run_fixes_task_and_finishes(workspace):
     model = ScriptedModel([
-        '{"action": "read_file", "path": "pipeline.py"}',
-        json.dumps({"action": "write_file", "content": REFERENCE_CODE}),
-        '{"action": "run"}',
-        "I think it works",                       # invalid reply: no JSON
-        '{"action": "read_file", "path": "../verifier/v1/test_pipeline.py"}',
-        '{"action": "finish", "summary": "fixed"}',
+        tool_reply("read_file", path="pipeline.py"),
+        tool_reply("write_file", content=REFERENCE_CODE),
+        tool_reply("run"),
+        text_reply("I think it works"),                          # no tool call
+        tool_reply("read_file", path="../verifier/v1/test_pipeline.py"),
+        tool_reply("finish", summary="fixed"),
     ])
     transcript = agent.run_agent(model, workspace, max_steps=10)
     assert transcript["status"] == "finished"
-    assert [s["action"] for s in transcript["steps"]] == [
-        "read_file", "write_file", "run", "invalid", "invalid", "finish"]
+    actions = [[a["action"] for a in s["actions"]] for s in transcript["steps"]]
+    assert actions == [["read_file"], ["write_file"], ["run"], [], ["invalid"], ["finish"]]
     assert (workspace / "pipeline.py").read_text(encoding="utf-8") == REFERENCE_CODE
-    assert "error:" in transcript["steps"][3]["observation"]
+    assert model.seen[0][1] == agent.TOOLS  # tools are sent with every request
+
+
+def test_every_tool_call_gets_a_tool_message(workspace):
+    model = ScriptedModel([tool_reply("run", call_id="abc"), tool_reply("finish", summary="x")])
+    transcript = agent.run_agent(model, workspace, max_steps=5)
+    tool_messages = [m for m in transcript["messages"] if m["role"] == "tool"]
+    assert tool_messages[0]["tool_call_id"] == "abc"
+    assert "exit code" in tool_messages[0]["content"]
+
+
+def test_reply_without_tool_call_gets_a_reminder(workspace):
+    model = ScriptedModel([text_reply("hello"), tool_reply("finish", summary="x")])
+    transcript = agent.run_agent(model, workspace, max_steps=5)
+    assert "Please call one of the tools" in transcript["messages"][3]["content"]
 
 
 def test_step_limit_is_enforced(workspace):
-    model = ScriptedModel(['{"action": "run"}'] * 3)
+    model = ScriptedModel([tool_reply("run")] * 3)
     transcript = agent.run_agent(model, workspace, max_steps=3)
     assert transcript["status"] == "step_limit"
     assert len(transcript["steps"]) == 3
 
 
 def test_api_failure_is_recorded_separately(workspace):
-    model = ScriptedModel(['{"action": "run"}', ApiError("HTTP 429: too many")])
+    model = ScriptedModel([tool_reply("run"), ApiError("HTTP 429: too many")])
     transcript = agent.run_agent(model, workspace, max_steps=5)
     assert transcript["status"] == "api_failure"
     assert transcript["steps"][-1]["api_error"] == "HTTP 429: too many"
 
 
-def test_old_long_messages_are_shortened():
+def test_old_long_messages_and_tool_arguments_are_shortened():
+    long_call = tool_reply("write_file", content="x" * 3000)
     messages = [{"role": "system", "content": "s" * 1000},
-                {"role": "user", "content": "task " * 500}]
-    messages += [{"role": "assistant", "content": "x" * 2000} for _ in range(6)]
+                {"role": "user", "content": "task " * 500},
+                {"role": "assistant", "content": "", "tool_calls": long_call["tool_calls"]},
+                {"role": "tool", "tool_call_id": "c1", "content": "y" * 2000}]
+    messages += [{"role": "user", "content": "z" * 2000} for _ in range(4)]
     compacted = agent.compact(messages)
-    assert compacted[0] == messages[0] and compacted[1] == messages[1]  # always kept
-    assert len(compacted[2]["content"]) < 400                            # old: shortened
-    assert compacted[-1] == messages[-1]                                 # recent: kept
-    assert len(messages[2]["content"]) == 2000                           # original untouched
+    assert compacted[0] == messages[0] and compacted[1] == messages[1]    # always kept
+    arguments = compacted[2]["tool_calls"][0]["function"]["arguments"]
+    assert len(arguments) < 100 and json.loads(arguments)                 # still valid JSON
+    assert compacted[3]["tool_call_id"] == "c1" and len(compacted[3]["content"]) < 400
+    assert compacted[-1] == messages[-1]                                  # recent: kept
+    assert len(messages[2]["tool_calls"][0]["function"]["arguments"]) > 3000  # untouched
 
 
 def test_save_run_writes_submission_and_transcript(tmp_path, workspace):

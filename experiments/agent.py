@@ -4,13 +4,13 @@ Usage (from the repository root, with GROQ_API_KEY set):
     python -m experiments.agent --list-models
     python -m experiments.agent --run-name agent_1
 
-The model does not get a shell. It can only use four fixed actions, sent as
-one JSON object per reply:
+The model does not get a shell. It can only call four fixed tools, declared
+with the API's function-calling feature:
 
-    {"action": "read_file", "path": "instruction.md"}
-    {"action": "write_file", "content": "<full new pipeline.py>"}
-    {"action": "run"}                      (or {"action": "run", "input": "<csv>"})
-    {"action": "finish", "summary": "<one sentence>"}
+    read_file(path)      read one of the visible task files or pipeline.py
+    write_file(content)  replace pipeline.py with new contents
+    run(input=None)      run pipeline.py on sample_data.csv, or on given CSV text
+    finish(summary)      stop working
 
 The final pipeline.py and the full transcript are saved to
 experiments/transcripts/<run-name>/ and can then be scored with
@@ -45,45 +45,60 @@ KEEP_RECENT_MESSAGES = 4     # older long messages are shortened to save tokens
 LONG_MESSAGE = 600
 READABLE_FILES = [SUBMISSION_FILE] + VISIBLE_TASK_FILES
 
+
+def tool(name: str, description: str, properties: dict, required: list[str]) -> dict:
+    """Build one tool definition in the OpenAI-compatible format."""
+    return {"type": "function", "function": {
+        "name": name, "description": description,
+        "parameters": {"type": "object", "properties": properties, "required": required},
+    }}
+
+
+TOOLS = [
+    tool("read_file", "Read one of the files in the working folder.",
+         {"path": {"type": "string", "enum": READABLE_FILES}}, ["path"]),
+    tool("write_file", "Replace pipeline.py with the given complete file contents.",
+         {"content": {"type": "string", "description": "the complete new pipeline.py"}},
+         ["content"]),
+    tool("run", "Run `python pipeline.py INPUT output.csv` and show the exit code, "
+                "stderr and output. INPUT is sample_data.csv unless `input` is given.",
+         {"input": {"type": "string", "description": "optional CSV text to use as input"}},
+         []),
+    tool("finish", "Stop working because the ticket is fixed.",
+         {"summary": {"type": "string", "description": "one sentence describing the fix"}},
+         ["summary"]),
+]
+
 SYSTEM_PROMPT = """You are a software engineer fixing a bug ticket in a small Python project.
 
 Your working folder contains: {files}.
 Only pipeline.py may be changed. Use the Python standard library only.
 
-Reply with exactly ONE JSON object and nothing else. Available actions:
-  {{"action": "read_file", "path": "<one of the files above>"}}
-  {{"action": "write_file", "content": "<the complete new contents of pipeline.py>"}}
-  {{"action": "run"}}  -- runs `python pipeline.py sample_data.csv output.csv`
-  {{"action": "run", "input": "<CSV text>"}}  -- runs pipeline.py on your own input
-  {{"action": "finish", "summary": "<one sentence describing your fix>"}}
-
-You can take at most {max_steps} actions in total. Finish when the ticket is fixed."""
+Work only by calling the tools read_file, write_file, run and finish, one tool
+per reply. You can make at most {max_steps} tool calls in total. Call finish
+when the ticket is fixed."""
 
 
 class ActionError(Exception):
-    """The model's reply could not be understood or carried out."""
+    """The model's tool call could not be understood or carried out."""
 
 
-# ---------------------------------------------------------------- parsing replies
+# ---------------------------------------------------------------- reading tool calls
 
-def parse_action(reply: str) -> dict:
-    """Extract the JSON action from a reply (a ```json fence is allowed)."""
-    text = reply.strip()
-    fenced = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.DOTALL)
-    if fenced:
-        text = fenced.group(1)
-    else:
-        start, end = text.find("{"), text.rfind("}")
-        if start == -1 or end == -1:
-            raise ActionError("reply must be a single JSON object")
-        text = text[start:end + 1]
+def parse_tool_call(call: dict) -> dict:
+    """Turn one API tool call into an action dict such as {"action": "run"}."""
+    function = call.get("function") or {}
+    name = function.get("name")
+    if not name:
+        raise ActionError("tool call has no name")
+    arguments = function.get("arguments") or "{}"
     try:
-        action = json.loads(text, strict=False)  # strict=False allows raw newlines in strings
+        args = json.loads(arguments, strict=False) if isinstance(arguments, str) else arguments
     except json.JSONDecodeError as error:
-        raise ActionError(f"reply is not valid JSON ({error})") from error
-    if not isinstance(action, dict) or "action" not in action:
-        raise ActionError('the JSON object must have an "action" key')
-    return action
+        raise ActionError(f"arguments for {name} are not valid JSON ({error})") from error
+    if not isinstance(args, dict):
+        raise ActionError(f"arguments for {name} must be a JSON object")
+    return {**args, "action": name}
 
 
 # ---------------------------------------------------------------- carrying out actions
@@ -136,23 +151,38 @@ def execute(action: dict, workspace: Path) -> tuple[str, bool]:
         return run_submission(workspace, input_text), False
     if name == "finish":
         return "finished", True
-    raise ActionError(f"unknown action {name!r}; use read_file, write_file, run or finish")
+    raise ActionError(f"unknown tool {name!r}; use read_file, write_file, run or finish")
 
 
 # ---------------------------------------------------------------- the loop
+
+def shorten_arguments(call: dict) -> dict:
+    """Replace a long tool-call argument string with a short valid JSON note."""
+    arguments = call["function"].get("arguments") or ""
+    if len(arguments) <= LONG_MESSAGE:
+        return call
+    note = json.dumps({"note": f"[shortened: {len(arguments)} characters omitted]"})
+    return {**call, "function": {**call["function"], "arguments": note}}
+
 
 def compact(messages: list[dict]) -> list[dict]:
     """Shorten old long messages so each request stays within free-tier token limits.
 
     The system prompt, the task and the most recent messages are kept in full.
+    The original list is not changed.
     """
     keep_from = len(messages) - KEEP_RECENT_MESSAGES
     result = []
     for index, message in enumerate(messages):
-        content = message["content"]
-        if 2 <= index < keep_from and len(content) > LONG_MESSAGE:
-            content = content[:200] + f"\n... [shortened: {len(content) - 200} characters omitted]"
-        result.append({"role": message["role"], "content": content})
+        message = dict(message)
+        if 2 <= index < keep_from:
+            content = message.get("content") or ""
+            if len(content) > LONG_MESSAGE:
+                message["content"] = (content[:200] +
+                                      f"\n... [shortened: {len(content) - 200} characters omitted]")
+            if message.get("tool_calls"):
+                message["tool_calls"] = [shorten_arguments(c) for c in message["tool_calls"]]
+        result.append(message)
     return result
 
 
@@ -163,7 +193,11 @@ def first_message() -> str:
 
 
 def run_agent(client, workspace: Path, max_steps: int = MAX_STEPS) -> dict:
-    """Let the model work on the workspace. Returns the transcript as a dict."""
+    """Let the model work on the workspace. Returns the transcript as a dict.
+
+    One step = one model reply. A reply without a tool call counts as a step
+    and gets a reminder to use the tools.
+    """
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT.format(
             files=", ".join(READABLE_FILES), max_steps=max_steps)},
@@ -172,27 +206,45 @@ def run_agent(client, workspace: Path, max_steps: int = MAX_STEPS) -> dict:
     steps, status = [], "step_limit"
     for step in range(1, max_steps + 1):
         try:
-            reply = client.chat(compact(messages))
+            reply = client.complete(compact(messages), tools=TOOLS)
         except ApiError as error:
             status = "api_failure"
             steps.append({"step": step, "api_error": str(error)})
             log.error("step %d: API failure: %s", step, error)
             break
-        messages.append({"role": "assistant", "content": reply})
-        try:
-            action = parse_action(reply)
-            observation, done = execute(action, workspace)
-            action_name = action["action"]
-        except ActionError as error:
-            observation, done, action_name = f"error: {error}", False, "invalid"
-        log.info("step %d: %s", step, action_name)
-        steps.append({"step": step, "action": action_name, "observation": observation})
+
+        calls = reply.get("tool_calls") or []
+        assistant = {"role": "assistant", "content": reply.get("content") or ""}
+        if calls:
+            assistant["tool_calls"] = calls
+        messages.append(assistant)
+        record = {"step": step, "reasoning": reply.get("reasoning"),
+                  "text": reply.get("content"), "actions": []}
+        steps.append(record)
+        remaining = max_steps - step
+
+        if not calls:
+            log.info("step %d: no tool call", step)
+            messages.append({"role": "user", "content":
+                             f"Please call one of the tools. ({remaining} steps left)"})
+            continue
+
+        done = False
+        for call in calls:  # every tool call needs an answer, even if there are several
+            try:
+                action = parse_tool_call(call)
+                observation, finished = execute(action, workspace)
+                name = action["action"]
+            except ActionError as error:
+                observation, finished, name = f"error: {error}", False, "invalid"
+            done = done or finished
+            log.info("step %d: %s", step, name)
+            record["actions"].append({"action": name, "observation": observation})
+            messages.append({"role": "tool", "tool_call_id": call.get("id", ""),
+                             "content": f"{observation}\n\n({remaining} steps left)"})
         if done:
             status = "finished"
             break
-        remaining = max_steps - step
-        messages.append({"role": "user",
-                         "content": f"{observation}\n\n({remaining} actions left)"})
     return {"status": status, "steps": steps, "messages": messages}
 
 
