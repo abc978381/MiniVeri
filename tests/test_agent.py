@@ -175,6 +175,24 @@ def test_api_failure_is_recorded_separately(workspace):
     assert transcript["steps"][-1]["api_error"] == "HTTP 429: too many"
 
 
+def test_unreadable_tool_call_costs_a_step_and_is_reported_to_model(workspace):
+    bad_call = ApiError("HTTP 400: Failed to parse tool call arguments as JSON",
+                        400, "tool_use_failed")
+    model = ScriptedModel([bad_call, tool_reply("finish", summary="x")])
+    transcript = agent.run_agent(model, workspace, max_steps=5)
+    assert transcript["status"] == "finished"
+    assert transcript["steps"][0]["actions"][0]["action"] == "invalid_tool_call"
+    last_sent = model.seen[1][0][-1]
+    assert last_sent["role"] == "user" and "not valid JSON" in last_sent["content"]
+
+
+def test_repeated_unreadable_tool_calls_hit_the_step_limit(workspace):
+    bad_call = ApiError("HTTP 400: Failed to parse tool call arguments", 400, "tool_use_failed")
+    model = ScriptedModel([bad_call] * 3)
+    transcript = agent.run_agent(model, workspace, max_steps=3)
+    assert transcript["status"] == "step_limit"
+
+
 def test_old_long_messages_and_tool_arguments_are_shortened():
     long_call = tool_reply("write_file", content="x" * 3000)
     messages = [{"role": "system", "content": "s" * 1000},

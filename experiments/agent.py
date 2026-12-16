@@ -205,13 +205,26 @@ def run_agent(client, workspace: Path, max_steps: int = MAX_STEPS) -> dict:
     ]
     steps, status = [], "step_limit"
     for step in range(1, max_steps + 1):
+        remaining = max_steps - step
         try:
             reply = client.complete(compact(messages), tools=TOOLS)
         except ApiError as error:
-            status = "api_failure"
-            steps.append({"step": step, "api_error": str(error)})
-            log.error("step %d: API failure: %s", step, error)
-            break
+            if not error.is_bad_tool_call:
+                status = "api_failure"
+                steps.append({"step": step, "api_error": str(error)})
+                log.error("step %d: API failure: %s", step, error)
+                break
+            # The model wrote a tool call the server could not read (usually broken
+            # JSON in a long write_file). That is the model's mistake, not an API
+            # failure, so it costs a step and the model is told what went wrong.
+            log.info("step %d: unreadable tool call", step)
+            steps.append({"step": step, "actions": [
+                {"action": "invalid_tool_call", "observation": str(error)}]})
+            messages.append({"role": "user", "content": (
+                "error: your last tool call could not be read because its arguments were "
+                "not valid JSON. Inside JSON strings, escape every double quote, backslash "
+                f"and newline. Please try again. ({remaining} steps left)")})
+            continue
 
         calls = reply.get("tool_calls") or []
         assistant = {"role": "assistant", "content": reply.get("content") or ""}
@@ -221,7 +234,6 @@ def run_agent(client, workspace: Path, max_steps: int = MAX_STEPS) -> dict:
         record = {"step": step, "reasoning": reply.get("reasoning"),
                   "text": reply.get("content"), "actions": []}
         steps.append(record)
-        remaining = max_steps - step
 
         if not calls:
             log.info("step %d: no tool call", step)
