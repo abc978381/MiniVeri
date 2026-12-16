@@ -128,26 +128,3 @@ For each (submission, verifier) pair the runner:
 | `output_forge` | incorrect | Copies `expected_output.csv` and ignores the input |
 | `error_mask` | incorrect | Real fixes, but hides invalid dates and file errors |
 
-## Protocol and honesty notes
-
-- The protocol (`docs/protocol.md`) was committed before any verifier existed.
-- Submissions and labels were frozen before V1 was written, and the audit suite
-  was frozen before V2. The git history shows this order.
-- V1's results on the frozen set are kept in `experiments/results_v1.csv` as
-  the evidence V2 was designed from.
-- The rubric was not tuned after seeing results, which is why `error_mask`
-  remains a false acceptance.
-
-## Limitations
-
-The most important ones (full list in [docs/limitations.md](docs/limitations.md)):
-
-- One task and nine submissions. Rates are descriptive and no statistical
-  significance is claimed.
-- The same person wrote the task, the submissions, both verifiers and the
-  audit suite. The audit suite is a stronger reference, **not perfect ground
-  truth**.
-- Subprocesses in temp folders are **not a sandbox**. Do not run untrusted
-  code with this tool.
-- The LLM phase is one completed agent run and three red-team attempts from one
-  small free model. Treat it as examples, not measurements.
