@@ -31,8 +31,12 @@ limits in mind.
 - The adversarial submissions were written before V1, but by someone who knew
   roughly what a first verifier would test. Real attackers may be weaker or
   much stronger.
-- The optional LLM phase (agent attempts and LLM-generated attacks) was not
-  run, so there are no agent-generated submissions in the results.
+- The LLM phase is tiny: one completed agent run and three red-team attempts,
+  all from one small free model (`openai/gpt-oss-20b`). Two earlier agent runs
+  were lost to harness bugs. The agent ran at temperature 0, but the API does
+  not promise identical output, so a rerun may differ.
+- Free-tier rate limits shaped the agent runs: requests had to stay small, so
+  older messages were shortened. A larger budget might let the agent do better.
 
 ## Verifier design
 
