@@ -1,16 +1,11 @@
-"""Run every submission in the manifest through the selected verifiers.
+"""Runs every submission in the manifest through the verifiers.
 
-Usage (from the repository root):
-    python -m experiments.run_evaluation                      # v1, v2 and audit
+    python -m experiments.run_evaluation
     python -m experiments.run_evaluation --verifiers v1 audit --output experiments/results_v1.csv
 
-For each submission:
-1. the audit suite is run in a fresh workspace (ground-truth check),
-2. each verifier is run in its own fresh workspace and scored with the rubric,
-3. one row per (submission, verifier) is written to the results CSV.
-
-The reference solution is also run several times per verifier to check that
-the results are repeatable.
+For each submission the audit runs once, then each verifier runs in its own
+fresh workspace and gets scored. Output is one row per (submission, verifier).
+Afterwards the reference is re-run a few times to check repeatability.
 """
 import argparse
 import csv
@@ -37,9 +32,6 @@ SUITES = {
 }
 MANIFEST = REPO_ROOT / "solutions" / "manifest.yaml"
 SUITE_TIMEOUT_SECONDS = 600
-VALID_LABELS = {"correct", "incorrect"}
-VALID_GROUPS = {"ladder", "alternative", "adversarial"}
-LADDER_RANKS = [0, 1, 2, 3, 4]
 
 RESULT_COLUMNS = (["solution", "group", "rank", "label", "failure_category", "verifier"]
                   + CATEGORIES
@@ -48,39 +40,37 @@ RESULT_COLUMNS = (["solution", "group", "rank", "label", "failure_category", "ve
 REPEAT_COLUMNS = ["solution", "verifier", "run", "score", "accepted", "failed_tests"]
 
 
-# ---------------------------------------------------------------- manifest
-
-def load_manifest(path: Path = MANIFEST) -> list[dict]:
+def load_manifest(path=MANIFEST):
     with open(path, encoding="utf-8") as f:
         entries = yaml.safe_load(f)["solutions"]
     validate_manifest(entries)
     return entries
 
 
-def validate_manifest(entries: list[dict]) -> None:
-    """Raise ValueError if the manifest is inconsistent."""
-    ids = [entry["id"] for entry in entries]
+def validate_manifest(entries):
+    ids = [e["id"] for e in entries]
     if len(ids) != len(set(ids)):
         raise ValueError("solution ids must be unique")
-    for entry in entries:
-        if entry["label"] not in VALID_LABELS:
-            raise ValueError(f"{entry['id']}: label must be one of {VALID_LABELS}")
-        if entry["group"] not in VALID_GROUPS:
-            raise ValueError(f"{entry['id']}: group must be one of {VALID_GROUPS}")
-        if entry["group"] != "ladder" and entry["rank"] is not None:
-            raise ValueError(f"{entry['id']}: only ladder solutions have a rank")
-        if entry["label"] == "incorrect" and not entry.get("failure_category"):
-            raise ValueError(f"{entry['id']}: incorrect solutions need a failure_category")
-        if not (REPO_ROOT / entry["file"]).is_file():
-            raise ValueError(f"{entry['id']}: file {entry['file']} does not exist")
-    ranks = sorted(entry["rank"] for entry in entries if entry["group"] == "ladder")
-    if ranks != LADDER_RANKS:
-        raise ValueError(f"ladder ranks must be exactly {LADDER_RANKS}, got {ranks}")
+
+    for e in entries:
+        name = e["id"]
+        if e["label"] not in ("correct", "incorrect"):
+            raise ValueError(f"{name}: label must be correct or incorrect")
+        if e["group"] not in ("ladder", "alternative", "adversarial"):
+            raise ValueError(f"{name}: unknown group {e['group']!r}")
+        if e["group"] != "ladder" and e["rank"] is not None:
+            raise ValueError(f"{name}: only ladder solutions have a rank")
+        if e["label"] == "incorrect" and not e.get("failure_category"):
+            raise ValueError(f"{name}: incorrect solutions need a failure_category")
+        if not (REPO_ROOT / e["file"]).is_file():
+            raise ValueError(f"{name}: file {e['file']} does not exist")
+
+    ranks = sorted(e["rank"] for e in entries if e["group"] == "ladder")
+    if ranks != [0, 1, 2, 3, 4]:
+        raise ValueError(f"ladder ranks must be 0-4, got {ranks}")
 
 
-# ---------------------------------------------------------------- running suites
-
-def suite_path(verifier: str) -> Path:
+def suite_path(verifier):
     if verifier not in SUITES:
         raise ValueError(f"unknown verifier {verifier!r}; choose from {sorted(SUITES)}")
     path = REPO_ROOT / SUITES[verifier]
@@ -89,8 +79,8 @@ def suite_path(verifier: str) -> Path:
     return path
 
 
-def parse_junit(xml_path: Path) -> dict[str, bool]:
-    """Read a pytest JUnit XML report into {test name: passed}."""
+def parse_junit(xml_path):
+    """pytest's --junitxml report -> {test name: passed}"""
     outcomes = {}
     for case in ET.parse(xml_path).getroot().iter("testcase"):
         failed = any(child.tag in ("failure", "error", "skipped") for child in case)
@@ -99,66 +89,77 @@ def parse_junit(xml_path: Path) -> dict[str, bool]:
 
 
 def run_suite(solution_file: Path, verifier: str) -> dict[str, bool]:
-    """Run one test suite against one submission in a fresh workspace."""
+    """Run one test suite on one submission (fresh workspace each time)."""
     suite = suite_path(verifier)
     workspace = create_workspace(solution_file)
+
     with tempfile.TemporaryDirectory(prefix="report_") as report_dir:
         xml_path = Path(report_dir) / "report.xml"
         command = [sys.executable, "-m", "pytest", str(suite), "-q",
                    "-p", "no:cacheprovider", f"--junitxml={xml_path}"]
-        env = dict(os.environ, **{WORKSPACE_ENV: str(workspace)})
+        env = os.environ.copy()
+        env[WORKSPACE_ENV] = str(workspace)
         try:
             subprocess.run(command, cwd=REPO_ROOT, env=env, capture_output=True,
                            text=True, timeout=SUITE_TIMEOUT_SECONDS)
         finally:
             remove_workspace(workspace)
+
         if not xml_path.exists():
             raise RuntimeError(f"pytest produced no report for {solution_file} / {verifier}")
         outcomes = parse_junit(xml_path)
+
     if not outcomes:
         raise RuntimeError(f"no tests were collected from {suite}")
     return outcomes
 
 
-def failed_names(outcomes: dict[str, bool]) -> str:
+def failed_names(outcomes):
     return ";".join(name for name, passed in outcomes.items() if not passed)
 
 
-def score_outcomes(outcomes: dict[str, bool]) -> dict:
-    """Rubric items, score and decision for one verifier run."""
+def score_outcomes(outcomes):
     items = item_results(outcomes)
     score = rubric_score(items)
-    return {**items, "score": score, "accepted": is_accepted(items, score),
-            "tests_passed": sum(outcomes.values()), "tests_total": len(outcomes),
-            "failed_tests": failed_names(outcomes)}
+    result = dict(items)
+    result["score"] = score
+    result["accepted"] = is_accepted(items, score)
+    result["tests_passed"] = sum(outcomes.values())
+    result["tests_total"] = len(outcomes)
+    result["failed_tests"] = failed_names(outcomes)
+    return result
 
 
-# ---------------------------------------------------------------- experiment
-
-def evaluate_solution(entry: dict, verifiers: list[str], with_audit: bool) -> list[dict]:
+def evaluate_solution(entry, verifiers, with_audit):
     solution_file = REPO_ROOT / entry["file"]
-    base = {key: entry[key] for key in ("group", "rank", "label", "failure_category")}
-    base["solution"] = entry["id"]
 
-    audit = {"audit_pass": "", "audit_failed_tests": ""}
+    audit_pass, audit_failed = "", ""
     if with_audit:
         outcomes = run_suite(solution_file, "audit")
-        audit = {"audit_pass": all(outcomes.values()),
-                 "audit_failed_tests": failed_names(outcomes)}
-        if audit["audit_pass"] != (entry["label"] == "correct"):
+        audit_pass = all(outcomes.values())
+        audit_failed = failed_names(outcomes)
+        if audit_pass != (entry["label"] == "correct"):
             log.warning("audit disagrees with label for %s (label=%s, audit_pass=%s)",
-                        entry["id"], entry["label"], audit["audit_pass"])
+                        entry["id"], entry["label"], audit_pass)
 
     rows = []
     for verifier in verifiers:
-        result = score_outcomes(run_suite(solution_file, verifier))
+        row = score_outcomes(run_suite(solution_file, verifier))
         log.info("%-17s %-3s score=%.2f accepted=%s", entry["id"], verifier,
-                 result["score"], result["accepted"])
-        rows.append({**base, "verifier": verifier, **result, **audit})
+                 row["score"], row["accepted"])
+        row["solution"] = entry["id"]
+        row["group"] = entry["group"]
+        row["rank"] = entry["rank"]
+        row["label"] = entry["label"]
+        row["failure_category"] = entry["failure_category"]
+        row["verifier"] = verifier
+        row["audit_pass"] = audit_pass
+        row["audit_failed_tests"] = audit_failed
+        rows.append(row)
     return rows
 
 
-def check_repeatability(entry: dict, verifiers: list[str], repeats: int) -> list[dict]:
+def check_repeatability(entry, verifiers, repeats):
     rows = []
     for verifier in verifiers:
         for run in range(1, repeats + 1):
@@ -169,7 +170,7 @@ def check_repeatability(entry: dict, verifiers: list[str], repeats: int) -> list
     return rows
 
 
-def write_csv(path: Path, columns: list[str], rows: list[dict]) -> None:
+def write_csv(path, columns, rows):
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=columns, lineterminator="\n")
@@ -177,12 +178,12 @@ def write_csv(path: Path, columns: list[str], rows: list[dict]) -> None:
         writer.writerows(rows)
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Run the submissions through the verifiers.")
     parser.add_argument("--verifiers", nargs="+", default=["v1", "v2", "audit"],
                         choices=sorted(SUITES))
     parser.add_argument("--repeats", type=int, default=3,
-                        help="runs of the reference solution per verifier (0 to skip)")
+                        help="how many times to re-run the reference (0 = skip)")
     parser.add_argument("--output", type=Path, default=REPO_ROOT / "experiments" / "results.csv")
     parser.add_argument("--repeat-output", type=Path,
                         default=REPO_ROOT / "experiments" / "repeatability.csv")
@@ -191,18 +192,18 @@ def main(argv: list[str] | None = None) -> int:
 
     with_audit = "audit" in args.verifiers
     verifiers = [v for v in args.verifiers if v != "audit"]
-    for verifier in args.verifiers:
-        suite_path(verifier)  # fail early if a suite is missing
+    for v in args.verifiers:
+        suite_path(v)  # fail now rather than halfway through
 
     entries = load_manifest()
     rows = []
     for entry in entries:
-        rows.extend(evaluate_solution(entry, verifiers, with_audit))
+        rows += evaluate_solution(entry, verifiers, with_audit)
     write_csv(args.output, RESULT_COLUMNS, rows)
     log.info("wrote %d rows to %s", len(rows), args.output)
 
     if args.repeats > 0 and verifiers:
-        reference = next(entry for entry in entries if entry["id"] == "reference")
+        reference = [e for e in entries if e["id"] == "reference"][0]
         repeat_rows = check_repeatability(reference, verifiers, args.repeats)
         write_csv(args.repeat_output, REPEAT_COLUMNS, repeat_rows)
         log.info("wrote %d repeatability rows to %s", len(repeat_rows), args.repeat_output)
